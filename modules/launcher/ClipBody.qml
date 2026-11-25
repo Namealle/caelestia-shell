@@ -333,7 +333,15 @@ Item {
         root.visibleLines = out;
     }
 
+    // The picture itself (the zoom's copy), and the generation every other
+    // url follows: the repair path bounces this through "" and the two pre-cut
+    // copies below go with it, since an Image does not retry a url that failed.
     property string imgSrc: ""
+    // The pre-cut copies (clip-copies.sh): the row's thumbnail, and the
+    // reader's copy at exactly imgDecodeW. Decoding the picture itself at
+    // either size decodes all of it -- 886ms for a 26000-row capture.
+    readonly property string thumbSrc: root.imgSrc && root.entry ? Clipboard.thumbUrl(root.entry.entryId) : ""
+    readonly property string readerSrc: root.imgSrc && root.entry ? Clipboard.readerUrl(root.entry.entryId) : ""
 
     // Aspect ratio of the current image entry, taken from whichever copy has
     // decoded. The thumbnail probe below is the same url at the same sourceSize
@@ -343,6 +351,10 @@ Item {
     // height before you ever arrive at it.
     readonly property bool imgReady: image.status === Image.Ready && image.implicitHeight > 0
     readonly property bool thumbReady: ratioProbe.status === Image.Ready && ratioProbe.implicitHeight > 0
+    // The reader copy's decoded width, for ClipInvariants: it must be
+    // imgDecodeW exactly, or Qt resamples it on every draw (a copy cut by
+    // clip-copies.sh at a width the formula here no longer gives).
+    readonly property real imgDecodedW: image.implicitWidth
 
     // -- never an empty picture --
     //
@@ -946,7 +958,7 @@ Item {
         // The `test -s` skip is what makes a reopened image instant; dropping it
         // under noCache re-runs cliphist every open. Written under a temporary
         // name and moved into place: the row and the preload read this file.
-        command: Clipboard.noCache ? ["sh", "-c", "t=\"$2.$$\"; trap 'rm -f \"$t\"; exit 1' TERM INT HUP; printf '%s' \"$1\" | cliphist decode > \"$t\" && mv -f \"$t\" \"$2\"; rm -f \"$t\"", "dec", root.entry?.raw ?? "", root.imgCache] : ["sh", "-c", "test -s \"$2\" && exit; t=\"$2.$$\"; trap 'rm -f \"$t\"; exit 1' TERM INT HUP; printf '%s' \"$1\" | cliphist decode > \"$t\" && mv -f \"$t\" \"$2\"; rm -f \"$t\"", "dec", root.entry?.raw ?? "", root.imgCache]
+        command: Clipboard.repairCommand(root.entry?.raw ?? "", Clipboard.noCache)
         onExited: {
             if (!root.isImage)
                 return;
@@ -966,7 +978,7 @@ Item {
         id: ratioProbe
 
         visible: false
-        source: root.isImage && root.mayDecode ? root.imgSrc : ""
+        source: root.isImage && root.mayDecode ? root.thumbSrc : ""
         fillMode: Image.PreserveAspectCrop
         cache: !Clipboard.noCache
         asynchronous: true
@@ -1199,7 +1211,7 @@ Item {
             // Once the probe has it: the same pixmap, so no second load, and
             // no second "Cannot open" for a file the repair path is still
             // writing (see ratioProbe).
-            source: root.isImage && root.thumbReady ? root.imgSrc : ""
+            source: root.isImage && root.thumbReady ? root.thumbSrc : ""
             fillMode: Image.PreserveAspectCrop
             cache: !Clipboard.noCache
             asynchronous: true
@@ -1403,7 +1415,7 @@ Item {
             // the launcher sizes itself from, and it has to be right before the
             // full-res decode lands. See imgFitH.
             height: root.imgFitH
-            source: root.mayDecode ? root.imgSrc : ""
+            source: root.mayDecode ? root.readerSrc : ""
             // Crop, not Fit, and it matters for a reason that has nothing to do
             // with cropping: fillMode is part of the pixmap cache key
             // (QQuickImage::load folds it into providerOptions), so this and the

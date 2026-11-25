@@ -1789,7 +1789,7 @@ Item {
     // the same `/tmp/...` path -- so with the same sourceSize, fillMode and
     // caching the morph's first frame is a synchronous pixmap-cache hit on the
     // picture the row was drawing.
-    readonly property string morphSrc: root.morphEntry?.isImage && root.morphEntry.entryId ? `file:///tmp/caelestia-clip-preview-${root.morphEntry.entryId}.png` : ""
+    readonly property string morphSrc: root.morphEntry?.isImage && root.morphEntry.entryId ? Clipboard.thumbUrl(root.morphEntry.entryId) : ""
 
     // `shown`: a snapMorph() taken earlier in the same turn, for a caller that
     // turned the channel round in between (ContentList's re-entry browse) --
@@ -1863,7 +1863,9 @@ Item {
     readonly property real bodyContentX: root.morphBody?.contentX ?? 0
     readonly property real bodyImgBoxW: root.morphBody?.imgBoxW ?? 0
     readonly property real bodyImgFitH: root.morphBody?.imgFitH ?? 0
-    readonly property string bodyImgSrc: root.morphBody?.imgSrc ?? ""
+    // The body's two pre-cut copies (ClipBody.thumbSrc/readerSrc).
+    readonly property string bodyThumbSrc: root.morphBody?.thumbSrc ?? ""
+    readonly property string bodyImgSrc: root.morphBody?.readerSrc ?? ""
     // ClipBody's own formula when there is no body yet, so the decode the
     // overlay asks for on the first frame is the one the body asks for next.
     readonly property int bodyImgDecodeW: root.morphBody?.imgDecodeW ?? (root.morphEntry?.imgDims ? Clipboard.readerDecodeWidth(root.morphEntry.imgDims) : Clipboard.readerMaxWidth)
@@ -1873,7 +1875,7 @@ Item {
     // there is a body, because that is the one ClipBody bounces when it has to
     // repair a missing file -- an Image does not retry a url that failed, and
     // the entry's url never changes.
-    readonly property string morphThumbSrc: root.morphBody ? root.bodyImgSrc : root.morphSrc
+    readonly property string morphThumbSrc: root.morphBody ? root.bodyThumbSrc : root.morphSrc
 
     // The rect the body's image actually paints -- the same imgBoxW the body
     // Image is sized to, so the handoff at t=1 is exact. Only horizontal

@@ -21,7 +21,9 @@ Item {
     readonly property bool isImage: root.modelData?.isImage ?? false
     readonly property string swatchColour: root.isImage ? "" : Clipboard.colourEntryOf(root.modelData)
     readonly property bool isColour: root.swatchColour.length > 0
-    readonly property string imgCache: root.isImage ? `/tmp/caelestia-clip-preview-${root.modelData.entryId}.png` : ""
+    // The row's pre-cut thumbnail (Clipboard.thumbUrl, see clip-copies.sh),
+    // not the picture: a 96px request of the picture decodes all of it.
+    readonly property string thumbUrl: root.isImage ? Clipboard.thumbUrl(root.modelData.entryId) : ""
 
     // Re-point the thumbnail whenever the delegate is recycled onto a different
     // image entry.
@@ -52,7 +54,7 @@ Item {
         decoder.running = false;
         thumb.source = "";
         if (root.decodeKey && !root.waitPreload)
-            thumb.source = `file://${root.imgCache}`;
+            thumb.source = root.thumbUrl;
     }
 
     onDecodeKeyChanged: {
@@ -73,7 +75,7 @@ Item {
         if (root.waitPreload || !root.decodeKey || thumb.status === Image.Ready)
             return;
         thumb.source = "";
-        thumb.source = `file://${root.imgCache}`;
+        thumb.source = root.thumbUrl;
     }
 
     implicitHeight: Tokens.sizes.launcher.itemHeight
@@ -359,16 +361,16 @@ Item {
 
         // Written under a temporary name and moved into place, like the
         // preload: a half-written file would pass `test -s` for good.
-        command: ["sh", "-c", "test -s \"$2\" && exit; t=\"$2.$$\"; trap 'rm -f \"$t\"; exit 1' TERM INT HUP; printf '%s' \"$1\" | cliphist decode > \"$t\" && mv -f \"$t\" \"$2\"; rm -f \"$t\"", "dec", root.modelData?.raw ?? "", root.imgCache]
+        command: Clipboard.repairCommand(root.modelData?.raw ?? "", false)
         onRunningChanged: {
             if (running)
                 root.decoderRuns++;
         }
         onExited: {
-            if (!root.imgCache)
+            if (!root.thumbUrl)
                 return;
             thumb.source = "";
-            thumb.source = `file://${root.imgCache}`;
+            thumb.source = root.thumbUrl;
         }
     }
 

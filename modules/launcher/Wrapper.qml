@@ -113,7 +113,10 @@ Item {
 
             readonly property var modelData: Clipboard.retained[preload.index] ?? null
 
-            readonly property string src: preload.modelData?.entryId ? `file:///tmp/caelestia-clip-preview-${preload.modelData.entryId}.png` : ""
+            // The two pre-cut copies (Clipboard.thumbUrl/readerUrl), never the
+            // picture itself: see clip-copies.sh.
+            readonly property string thumbSrc: Clipboard.thumbUrl(preload.modelData?.entryId ?? "")
+            readonly property string readerSrc: Clipboard.readerUrl(preload.modelData?.entryId ?? "")
 
             // Never drawn -- this exists only to hold its decode in
             // QQuickPixmapCache. Every property that forms the cache key has to
@@ -142,7 +145,7 @@ Item {
                 asynchronous: true
                 cache: true
                 fillMode: Image.PreserveAspectCrop
-                source: root.shouldBeActive && Clipboard.preloadReady && !Clipboard.preloadWaits(preload.modelData) ? preload.src : ""
+                source: root.shouldBeActive && Clipboard.preloadReady && !Clipboard.preloadWaits(preload.modelData) ? preload.thumbSrc : ""
                 sourceSize.width: Clipboard.thumbSize
                 sourceSize.height: Clipboard.thumbSize
             }
@@ -166,7 +169,7 @@ Item {
                 // key, so warming with the default Stretch built an entry
                 // nothing would ever ask for.
                 fillMode: Image.PreserveAspectCrop
-                source: Clipboard.pickingSettled && root.shouldBeActive && !Clipboard.preloadWaits(preload.modelData) ? preload.src : ""
+                source: Clipboard.pickingSettled && root.shouldBeActive && !Clipboard.preloadWaits(preload.modelData) ? preload.readerSrc : ""
                 sourceSize.width: Clipboard.readerDecodeWidth(preload.modelData?.imgDims ?? null)
             }
         }

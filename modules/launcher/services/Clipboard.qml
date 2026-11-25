@@ -97,6 +97,9 @@ Singleton {
     // against a 765-wide texture is a full bilinear resample of every pixel in
     // the image -- sub-pixel in magnitude, but a resample is a resample, and it
     // costs far more sharpness than its percentage suggests.
+    //
+    // assets/clip-copies.sh computes this same number to cut the reader's
+    // copy at exactly this width -- change one, change both.
     function readerImageWidth(arW: real, arH: real, natW: real): int {
         if (!(arW > 0) || !(arH > 0))
             return 0;
@@ -104,6 +107,42 @@ Singleton {
         const cap = Math.min(root.readerMaxWidth - pad, root.readerMaxHeight * arW / arH);
         const floor = Math.min(Tokens.sizes.launcher.itemWidth - pad, cap);
         return Math.round(Math.max(floor, Math.min(cap, natW)));
+    }
+
+    // -- picture files --
+    //
+    // Three files per picture, all written by assets/clip-copies.sh outside
+    // the shell (see there): the picture, the reader's copy at the exact size
+    // it is drawn, and the row's thumbnail. Qt decodes a PNG whole whatever
+    // sourceSize asks for, so asking a 5120x2160 file for 96px cost 42ms and a
+    // 26000-row capture 886ms, every time, on the one image thread every row
+    // waits on; the copies decode in about a millisecond. The picture itself
+    // is decoded only for the zoom (and read by LiveText's OCR).
+    function previewPath(id: string): string {
+        return id ? `/tmp/caelestia-clip-preview-${id}.png` : "";
+    }
+    function readerUrl(id: string): string {
+        return id ? `file:///tmp/caelestia-clip-reader-${id}.png` : "";
+    }
+    function thumbUrl(id: string): string {
+        return id ? `file:///tmp/caelestia-clip-thumb-${id}.png` : "";
+    }
+
+    // clip-copies.sh and the numbers readerImageWidth uses, for every process
+    // that makes the files: the preload here, and the rows' and bodies'
+    // repair paths. cliphist lines go on its stdin.
+    readonly property string copiesScript: `${Quickshell.shellDir}/assets/clip-copies.sh`
+    function copiesArgs(): list<string> {
+        const pad = Tokens.padding.large * 2;
+        return ["copies", String(root.readerMaxWidth - pad), String(Tokens.sizes.launcher.itemWidth - pad), String(root.readerMaxHeight)];
+    }
+    // One entry, for the repair paths: decode it if its file is missing and
+    // make whichever copy is missing. `force` (noCache) starts from nothing.
+    function repairCommand(raw: string, force: bool): list<string> {
+        const tab = raw.indexOf("\t");
+        const id = tab > 0 ? raw.slice(0, tab) : "";
+        const wipe = force ? 'rm -f "/tmp/caelestia-clip-preview-$id.png" "/tmp/caelestia-clip-reader-$id.png" "/tmp/caelestia-clip-thumb-$id.png"; ' : "";
+        return ["sh", "-c", `raw=$1 script=$2 id=$3; shift 3; ${wipe}printf '%s\\n' "$raw" | "$script" "$@"`, "repair", raw, root.copiesScript, id, ...root.copiesArgs()];
     }
 
     // The sourceSize the reader will ask for -- and therefore the only one worth
@@ -349,20 +388,13 @@ Singleton {
         command: ["sh", "-c", `
             list=$(cliphist list | grep -m "$1" -iE '^[0-9]+	\\[\\[ binary data .*\\b(png|jpe?g|gif|bmp|webp|tiff?|svg|ico)\\b.* \\]\\]$')
             [ -n "$list" ] || exit 0
-            t=; trap 'rm -f "$t"; exit 1' TERM INT HUP
             printf '%s\\n' "$list" | while IFS= read -r l; do
                 id=\${l%%	*}
-                test -s "/tmp/caelestia-clip-preview-$id.png" || echo "pending $id"
+                test -e "/tmp/caelestia-clip-thumb-$id.png" && test -s "/tmp/caelestia-clip-preview-$id.png" || echo "pending $id"
             done
-            printf '%s\\n' "$list" | while IFS= read -r l; do
-                id=\${l%%	*}; f=/tmp/caelestia-clip-preview-$id.png
-                test -s "$f" && continue
-                t=$f.$$
-                printf '%s' "$l" | cliphist decode > "$t" && mv -f "$t" "$f"
-                rm -f "$t"
-                echo "done $id"
-            done
-        `, "preload", String(GlobalConfig.launcher.maxShown)]
+            shift
+            printf '%s\\n' "$list" | "$@"
+        `, "preload", String(GlobalConfig.launcher.maxShown), root.copiesScript, ...root.copiesArgs()]
         stdout: SplitParser {
             onRead: line => {
                 const sp = line.indexOf(" ");

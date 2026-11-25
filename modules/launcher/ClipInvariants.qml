@@ -79,6 +79,13 @@ Item {
             bad.push("header is another entry");
         if (r.orphans.length > 0)
             bad.push(`${r.orphans.length} orphans left`);
+        // The pre-cut reader copy (clip-copies.sh) is drawn 1:1 or not at
+        // all: a copy one pixel off the box is resampled on every frame,
+        // which blurs it and is the one way that script and readerImageWidth
+        // drifting apart would show (2026-11-25).
+        const b = r.body;
+        if (b?.isImage && b.imgReady && b.imgDims && b.imgDecodedW !== undefined && Math.round(b.imgDecodedW) !== b.imgDecodeW)
+            bad.push(`reader copy decoded ${Math.round(b.imgDecodedW)}px wide for a ${b.imgDecodeW}px box`);
         if (root.list.maskedEntry !== c.readerEntry)
             bad.push("row not masked");
         return bad.join("; ");
@@ -271,7 +278,7 @@ Item {
             return;
         const args = root.probeQueue;
         root.probeQueue = [];
-        prober.command = ["sh", "-c", 'log=$1; shift; mkdir -p "$(dirname "$log")"; while [ $# -ge 2 ]; do s=$(stat -c %s "$2" 2>/dev/null || echo missing); printf "%s file=%s\\n" "$1" "$s" >>"$log"; shift 2; done', "probe", root.logPath, ...args];
+        prober.command = ["sh", "-c", 'log=$1; shift; mkdir -p "$(dirname "$log")"; while [ $# -ge 2 ]; do s=$(stat -L -c %s "$2" 2>/dev/null || echo missing); printf "%s file=%s\\n" "$1" "$s" >>"$log"; shift 2; done', "probe", root.logPath, ...args];
         prober.running = true;
     }
 
@@ -433,7 +440,7 @@ Item {
                         // decoder ran, and (stat'd just after) the file itself.
                         const st = ["Null", "Ready", "Loading", "Error"][r.thumbStatus] ?? r.thumbStatus;
                         const cause = `waitPreload=${r.waitPreload} preloading=${Clipboard.preloading} status=${st} decoderRuns=${r.decoderRuns}${r.decoderRunning ? " (running)" : ""}`;
-                        root.probeLine(`${line} ${cause}`, `/tmp/caelestia-clip-preview-${r.modelData.entryId}.png`);
+                        root.probeLine(`${line} ${cause}`, `/tmp/caelestia-clip-thumb-${r.modelData.entryId}.png`);
                     }
                 }
             }
