@@ -86,6 +86,10 @@ Item {
         const b = r.body;
         if (b?.isImage && b.imgReady && b.imgDims && b.imgDecodedW !== undefined && Math.round(b.imgDecodedW) !== b.imgDecodeW)
             bad.push(`reader copy decoded ${Math.round(b.imgDecodedW)}px wide for a ${b.imgDecodeW}px box`);
+        // A zoomed page draws its full-resolution strips; none means the
+        // cutter failed (clip-copies.sh strips) and the zoom is the blurry page.
+        if (b?.isTall && b.wantHiRes && b.stripCount === 0)
+            bad.push("page zoomed with no strips");
         if (root.list.maskedEntry !== c.readerEntry)
             bad.push("row not masked");
         return bad.join("; ");
@@ -1123,6 +1127,17 @@ Item {
         function traceDump(): string {
             traceAnim.running = false;
             return root.trace.map(s => JSON.stringify(s)).join("\n");
+        }
+
+        // Zoom the open reader's picture by FACTOR about its centre, as the
+        // wheel would (a page takes Ctrl+wheel, which the rig's virtual
+        // pointer cannot hold): for the page-zoom checks, and what it shows.
+        function zoom(factor: string): string {
+            const b = root.readerLoader.item?.body;
+            if (!b?.isImage)
+                return "no picture open";
+            b.zoomBy(b.imgBoxW / 2, b.imgViewH / 2 + (b.isTall ? b.imgScrollY : 0), parseFloat(factor));
+            return `zoom=${b.zoom.toFixed(2)} tall=${b.isTall} strips=${b.stripCount} hires=${b.wantHiRes}`;
         }
 
         // The settled check, plus any two-rows-in-one-slot seen since the

@@ -48,6 +48,11 @@ layout(std140, binding = 0) uniform buf {
     vec2 thumbCrop;     // fraction of each texture axis the box shows
     vec2 fullCrop;
     float thumbArea;    // 0: the row's single tap; 1: area-averaged
+    // Where the box sits on each texture where it crops it, per axis: 0.5 is
+    // centred (Image.PreserveAspectCrop), 0 the top/left. A page (a tall
+    // capture) is shown from its top, or from wherever it is scrolled to.
+    vec2 thumbAlign;
+    vec2 fullAlign;
 };
 layout(binding = 1) uniform sampler2D thumb;
 layout(binding = 2) uniform sampler2D full;
@@ -83,8 +88,8 @@ void main() {
     // Not clamped before the derivatives are taken: a clamped coordinate has
     // no footprint at the box edge. Clamped where the textures are read.
     vec2 n = (p - box.xy) / box.zw;
-    vec2 tu = 0.5 + (n - 0.5) * thumbCrop;
-    vec2 fu = 0.5 + (n - 0.5) * fullCrop;
+    vec2 tu = n * thumbCrop + (1.0 - thumbCrop) * thumbAlign;
+    vec2 fu = n * fullCrop + (1.0 - fullCrop) * fullAlign;
     vec2 tgx = dFdx(tu), tgy = dFdy(tu);
     vec2 fgx = dFdx(fu), fgy = dFdy(fu);
     vec2 tc = clamp(tu, 0.0, 1.0);

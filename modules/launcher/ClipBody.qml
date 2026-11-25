@@ -432,6 +432,25 @@ Item {
     // the resample it avoids is not.
     readonly property int imgFitH: root.imgBoxW > 0 ? Math.round(root.imgBoxW * root.imgArH / root.imgArW) : 0
 
+    // -- a page (tall picture) --
+    //
+    // A scrolling capture (Clipboard.isTall) is laid out at the width of any
+    // other picture and its FULL height -- imgFitH is the page -- and read by
+    // scrolling it inside a window imgViewH high, like a text entry. Fitted
+    // into the box instead it was a 125px ribbon of a 5120x26303 capture.
+    // The wheel scrolls it; Ctrl+wheel and a pinch zoom (anything else would
+    // leave no way to scroll a page with a mouse).
+    //
+    // Needs the descriptor's size: without one the ratio is a guess from a
+    // copy, and a page laid out on a guess would re-flow when it landed.
+    readonly property bool isTall: root.isImage && !!root.imgDims && Clipboard.isTall(root.imgDims.w, root.imgDims.h, root.imgDims.w)
+    // The window the picture is seen through: the whole picture, except for
+    // a page. The reader sizes itself, and its morphs aim, at this.
+    readonly property int imgViewH: root.isTall ? Math.min(root.imgFitH, Clipboard.readerMaxHeight) : root.imgFitH
+    // How far down the page the window is, 0..1 -- the morph overlay shows
+    // the same part of the page the body does (ClipReader's fullAlign).
+    readonly property real pageScrollFrac: root.isTall && root.imgFitH > root.imgViewH ? Math.max(0, Math.min(1, viewport.contentY / (root.imgFitH - root.imgViewH))) : 0
+
     // -- image zoom / pan --
     //
     // imv's two gestures and nothing else: wheel zooms about the cursor, drag
@@ -470,6 +489,30 @@ Item {
     // the body goes inactive, which is what bounds the cost to one picture at a
     // time even with seven bodies alive.
     property bool wantHiRes: false
+
+    // A page's full-resolution strips on disk (0 until they are): cut once
+    // per entry when the page is first read, so they are there by the time
+    // it is zoomed (0.9s for a 26000-row capture, outside the shell).
+    property int stripCount: 0
+    readonly property bool wantStrips: root.isTall && root.active && root.handedOff && !Clipboard.noCache
+
+    onWantStripsChanged: {
+        if (root.wantStrips && root.stripCount === 0 && !stripCutter.running)
+            stripCutter.running = true;
+    }
+
+    Process {
+        id: stripCutter
+
+        command: [Clipboard.copiesScript, "strips", root.entry?.entryId ?? "", String(root.imgDims?.h ?? 0)]
+        stdout: SplitParser {
+            onRead: line => {
+                const m = line.match(/^strips (\S+) (\d+)$/);
+                if (m && m[1] === root.entry?.entryId)
+                    root.stripCount = parseInt(m[2]);
+            }
+        }
+    }
 
     // The image is centred in a viewport it exactly fills, so the overhang on
     // each side is half the growth. At zoom 1 both are 0 -- which is what makes
@@ -595,7 +638,7 @@ Item {
     // Never below the floor, and never SHRINKING below it either: a body whose
     // content is genuinely shorter than the floor (a two-word clip) reports its
     // real height, so the frame still cuts to its content.
-    readonly property real liveHeight: root.isText ? Math.min(root.maxHeight, root.contentH) : (root.isColour ? root.swatchHeight : (root.isImage ? root.imgFitH : root.contentH))
+    readonly property real liveHeight: root.isText ? Math.min(root.maxHeight, root.contentH) : (root.isColour ? root.swatchHeight : (root.isImage ? root.imgViewH : root.contentH))
     implicitHeight: root.contentKnown ? Math.min(root.maxHeight, root.liveHeight) : root.minBodyHeight
 
     // -- edge fades --
@@ -697,7 +740,12 @@ Item {
     readonly property bool contentKnown: root.isText ? root.decoded.length > 0 : (root.isColour ? true : (root.isImage ? root.imgFitH > 0 : true))
 
     // Where the active body is scrolled to, for the reader's morph endpoints.
-    readonly property real scrollY: viewport.contentY
+    // Not for a picture: a page scrolls inside its window, and the morph lands
+    // on the window (showing the same rows, see pageScrollFrac), not on the
+    // top of the page wherever that has scrolled to.
+    readonly property real scrollY: root.isImage ? 0 : viewport.contentY
+    // How far a page is scrolled, in its own px (ClipInvariants' zoom).
+    readonly property real imgScrollY: root.isTall ? viewport.contentY : 0
 
     // Coalesces the end-of-turn work to one call, exactly as Qt.callLater did --
     // but OWNED by this body, so it dies with it.
@@ -868,7 +916,10 @@ Item {
         smoothScrollTo(r.y - viewport.height / 3);
     }
 
-    onEntryChanged: root.refresh()
+    onEntryChanged: {
+        root.stripCount = 0;
+        root.refresh();
+    }
     onFindTermChanged: root.applyFind()
 
     // Leaving an entry rewinds it, OFF SCREEN, so the rewind is never seen.
@@ -1195,11 +1246,13 @@ Item {
             x: image.x
             y: image.y
             width: image.width
-            height: image.height
+            // A page's thumbnail is the square at its top (clip-copies.sh).
+            height: root.isTall ? Math.min(image.width, image.height) : image.height
             transform: [
                 Scale {
-                    origin.x: standIn.width / 2
-                    origin.y: standIn.height / 2
+                    // The image's own centre, so the two scale together.
+                    origin.x: image.width / 2
+                    origin.y: image.height / 2
                     xScale: root.zoom
                     yScale: root.zoom
                 },
@@ -1258,6 +1311,9 @@ Item {
             WheelHandler {
                 enabled: root.active
                 acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                // A page's plain wheel goes on to the viewport's scroller: see
+                // isTall.
+                acceptedModifiers: root.isTall ? Qt.ControlModifier : Qt.KeyboardModifierMask
                 onWheel: event => root.zoomAt(event.x, event.y, event.angleDelta.y)
             }
 
@@ -1364,7 +1420,9 @@ Item {
                 // Cleared with wantHiRes when the body goes inactive, which is
                 // what frees the pixmap: `cache: false` means nothing outlives
                 // this source.
-                source: root.wantHiRes || (Clipboard.eagerHiRes && root.isImage) ? root.imgSrc : ""
+                // Never for a page: one decode of a 26000-row capture is 538MB.
+                // It zooms onto its strips instead (pageStrips).
+                source: !root.isTall && (root.wantHiRes || (Clipboard.eagerHiRes && root.isImage)) ? root.imgSrc : ""
                 sourceSize.width: hiResW
                 // Matches the base image for the same reason the base matches
                 // the morph copy: same url and fillMode or the two are separate
@@ -1385,6 +1443,51 @@ Item {
 
                 Behavior on opacity {
                     Anim {}
+                }
+            }
+
+            // A page's zoom: full-resolution strips of the picture
+            // (clip-copies.sh strips, 2048 rows each, cut when the page is
+            // read), and only the ones in view are decoded -- ~13ms and 42MB
+            // each against 886ms and 538MB for the picture. Children of the
+            // page, so the zoom's transform carries them like the hi-res copy.
+            Item {
+                id: pageStrips
+
+                // The page's rows on screen, in the image's own (unzoomed)
+                // frame: the viewport's window mapped back through the zoom
+                // about the centre and the pan.
+                readonly property real viewTop: (viewport.contentY - root.panY - image.height / 2) / root.zoom + image.height / 2
+                readonly property real viewBottom: (viewport.contentY + viewport.height - root.panY - image.height / 2) / root.zoom + image.height / 2
+                // Page px per source row.
+                readonly property real rowScale: root.imgDims ? image.height / root.imgDims.h : 0
+                readonly property real stripH: Clipboard.stripRows * rowScale
+
+                anchors.fill: parent
+                visible: root.isTall && root.wantHiRes
+
+                Repeater {
+                    model: root.isTall && root.wantHiRes ? root.stripCount : 0
+
+                    Image {
+                        required property int index
+
+                        readonly property bool inView: y + height > pageStrips.viewTop - pageStrips.stripH && y < pageStrips.viewBottom + pageStrips.stripH
+
+                        y: index * pageStrips.stripH
+                        width: parent.width
+                        height: Math.min(pageStrips.stripH, image.height - y)
+                        source: inView && root.entry ? Clipboard.stripUrl(root.entry.entryId, index) : ""
+                        asynchronous: true
+                        cache: false
+                        mipmap: true
+                        smooth: root.zoom <= root.nativeZoom * 1.001
+                        opacity: status === Image.Ready ? 1 : 0
+
+                        Behavior on opacity {
+                            Anim {}
+                        }
+                    }
                 }
             }
 

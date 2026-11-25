@@ -98,15 +98,36 @@ Singleton {
     // the image -- sub-pixel in magnitude, but a resample is a resample, and it
     // costs far more sharpness than its percentage suggests.
     //
+    // A TALL picture (isTall: a scrolling capture) is the exception to the
+    // height cap. Cut to 640px high, a 5120x26303 capture was a 125px-wide
+    // strip at a 41x reduction -- a grey ribbon, unreadable at any zoom the
+    // ribbon could offer. It is laid out as a page instead: as wide as a
+    // normal picture, its full height, read by scrolling (see ClipBody). The
+    // page is capped at maxPageHeight, one texture; past that it narrows.
+    //
     // assets/clip-copies.sh computes this same number to cut the reader's
     // copy at exactly this width -- change one, change both.
     function readerImageWidth(arW: real, arH: real, natW: real): int {
         if (!(arW > 0) || !(arH > 0))
             return 0;
         const pad = Tokens.padding.large * 2;
-        const cap = Math.min(root.readerMaxWidth - pad, root.readerMaxHeight * arW / arH);
-        const floor = Math.min(Tokens.sizes.launcher.itemWidth - pad, cap);
-        return Math.round(Math.max(floor, Math.min(cap, natW)));
+        const tall = root.isTall(arW, arH, natW);
+        const cap = tall ? root.readerMaxWidth - pad : Math.min(root.readerMaxWidth - pad, root.readerMaxHeight * arW / arH);
+        // A page is never enlarged: the floor fills a short window, and a page
+        // has no short window to fill -- it would only stretch a narrow strip.
+        const floor = tall ? 0 : Math.min(Tokens.sizes.launcher.itemWidth - pad, cap);
+        const w = Math.round(Math.max(floor, Math.min(cap, natW)));
+        return tall && Math.round(w * arH / arW) > root.maxPageHeight ? Math.floor(root.maxPageHeight * arW / arH) : w;
+    }
+
+    // More than three times as tall as it is wide, and taller than the box:
+    // scrolling captures (a phone screenshot is ~2.2). Read as a page.
+    readonly property real tallRatio: 3
+    // One texture: under the 16384 most GPUs allow, and ~60MB at most.
+    readonly property int maxPageHeight: 16000
+
+    function isTall(arW: real, arH: real, natW: real): bool {
+        return arW > 0 && arH > 0 && arH / arW > root.tallRatio && natW * arH / arW > root.readerMaxHeight;
     }
 
     // -- picture files --
@@ -127,6 +148,13 @@ Singleton {
     function thumbUrl(id: string): string {
         return id ? `file:///tmp/caelestia-clip-thumb-${id}.png` : "";
     }
+    // A tall picture's full-resolution strips (clip-copies.sh strips), which
+    // the zoom draws instead of the picture: one decode of a 26000-row
+    // capture is 538MB. 2048 rows each.
+    readonly property int stripRows: 2048
+    function stripUrl(id: string, k: int): string {
+        return `file:///tmp/caelestia-clip-strip-${id}-${k}.png`;
+    }
 
     // clip-copies.sh and the numbers readerImageWidth uses, for every process
     // that makes the files: the preload here, and the rows' and bodies'
@@ -134,7 +162,7 @@ Singleton {
     readonly property string copiesScript: `${Quickshell.shellDir}/assets/clip-copies.sh`
     function copiesArgs(): list<string> {
         const pad = Tokens.padding.large * 2;
-        return ["copies", String(root.readerMaxWidth - pad), String(Tokens.sizes.launcher.itemWidth - pad), String(root.readerMaxHeight)];
+        return ["copies", String(root.readerMaxWidth - pad), String(Tokens.sizes.launcher.itemWidth - pad), String(root.readerMaxHeight), String(root.tallRatio), String(root.maxPageHeight)];
     }
     // One entry, for the repair paths: decode it if its file is missing and
     // make whichever copy is missing. `force` (noCache) starts from nothing.

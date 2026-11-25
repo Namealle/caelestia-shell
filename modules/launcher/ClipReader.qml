@@ -1862,7 +1862,13 @@ Item {
     // the landing exact.
     readonly property real bodyContentX: root.morphBody?.contentX ?? 0
     readonly property real bodyImgBoxW: root.morphBody?.imgBoxW ?? 0
-    readonly property real bodyImgFitH: root.morphBody?.imgFitH ?? 0
+    // The window the body shows its picture through: all of it, or for a
+    // page (ClipBody.isTall) the part that fits. The morphs aim at this.
+    readonly property real bodyImgFitH: root.morphBody?.imgViewH ?? 0
+    // A page: the overlay shows its top -- or the rows the body is scrolled
+    // to -- not its middle, as the body does (see thumbAlign below).
+    readonly property bool morphIsPage: root.morphBody ? root.morphBody.isTall : (!!root.morphEntry?.imgDims && Clipboard.isTall(root.morphEntry.imgDims.w, root.morphEntry.imgDims.h, root.morphEntry.imgDims.w))
+    readonly property real morphPageScroll: root.morphBody?.pageScrollFrac ?? 0
     // The body's two pre-cut copies (ClipBody.thumbSrc/readerSrc).
     readonly property string bodyThumbSrc: root.morphBody?.thumbSrc ?? ""
     readonly property string bodyImgSrc: root.morphBody?.readerSrc ?? ""
@@ -2101,6 +2107,7 @@ Item {
             thumbSrc: root.morphThumbSrc,
             fullSrc: root.bodyImgSrc,
             decodeW: root.bodyImgDecodeW,
+            page: root.morphIsPage,
             fullOpacity: root.morphFullOpacity
         };
     }
@@ -2165,6 +2172,7 @@ Item {
             thumbSrc: s.thumbSrc,
             fullSrc: s.fullSrc,
             decodeW: s.decodeW,
+            page: s.page,
             fullOpacity: s.fullOpacity,
             sX: s.rect.x,
             sY: s.rect.y,
@@ -2256,6 +2264,8 @@ Item {
         property string thumbSrc: ""
         property string fullSrc: ""
         property int decodeW: 0
+        // A page (ClipBody.isTall): shown from its top, not its middle.
+        property bool page: false
         property real fullOpacity: 1
 
         property real sX: 0
@@ -2289,7 +2299,7 @@ Item {
         // translated by the body slide and the exit scroll (see rail).
         readonly property real railTop: rail.y + root.bodySlide + root.exitScroll
         readonly property real bodyW: orphan.body ? (orphan.isColour ? orphan.body.contentW : (orphan.body.imgBoxW > 0 ? orphan.body.imgBoxW : orphan.body.contentW)) : orphan.sW
-        readonly property real bodyH: orphan.body ? (orphan.isColour ? orphan.body.swatchHeight : (orphan.body.imgBoxW > 0 ? orphan.body.imgFitH : orphan.body.contentW)) : orphan.sH
+        readonly property real bodyH: orphan.body ? (orphan.isColour ? orphan.body.swatchHeight : (orphan.body.imgBoxW > 0 ? orphan.body.imgViewH : orphan.body.contentW)) : orphan.sH
 
         readonly property real tX: orphan.toRow ? (orphan.row ? orphan.row.x : orphan.sX) : (orphan.body ? Tokens.padding.large + orphan.body.contentX + (orphan.isColour ? 0 : (orphan.body.contentW - orphan.bodyW) / 2) : orphan.sX)
         // No body to land on (the rail dropped it): up past the rail's top
@@ -2408,6 +2418,7 @@ Item {
                         thumbSrc: orphan.thumbSrc
                         fullSrc: orphan.fullSrc
                         decodeW: orphan.decodeW
+                        page: orphan.page
                         fullOpacity: orphan.fullOpacity * orphan.rowFade
                     }
                 }
@@ -2429,6 +2440,7 @@ Item {
                         thumbSrc: orphan.thumbSrc
                         fullSrc: orphan.fullSrc
                         decodeW: orphan.decodeW
+                        page: orphan.page
                         fullOpacity: orphan.fullOpacity * orphan.rowFade
                     }
                 }
@@ -2465,6 +2477,8 @@ Item {
         property string thumbSrc: ""
         property string fullSrc: ""
         property int decodeW: 0
+        // A page (ClipBody.isTall): shown from its top, not its middle.
+        property bool page: false
         property real fullOpacity: 0
         readonly property bool fullReady: mImg.status === Image.Ready
 
@@ -2482,6 +2496,7 @@ Item {
             anchors.fill: parent
             source: pic.thumbSrc
             fillMode: Image.PreserveAspectCrop
+            verticalAlignment: pic.page ? Image.AlignTop : Image.AlignVCenter
             cache: !Clipboard.noCache
             asynchronous: true
             sourceSize.width: Clipboard.thumbSize
@@ -2494,6 +2509,7 @@ Item {
             anchors.fill: parent
             source: pic.fullSrc
             fillMode: Image.PreserveAspectCrop
+            verticalAlignment: pic.page ? Image.AlignTop : Image.AlignVCenter
             // Shares its decode with the body's own image -- see the note there.
             cache: !Clipboard.noCache
             asynchronous: true
@@ -2674,6 +2690,13 @@ Item {
                     readonly property color bg: Colours.palette.m3surfaceContainerHigh
                     readonly property size thumbCrop: crop(shThumb.implicitWidth, shThumb.implicitHeight)
                     readonly property size fullCrop: crop(shFull.implicitWidth, shFull.implicitHeight)
+                    // A page is cut from the top: its thumbnail IS the top
+                    // (square), and the page shows the rows the body is
+                    // scrolled to -- sliding back to the top as the picture
+                    // shrinks to its row, where the row's thumbnail takes over.
+                    readonly property real pageShown: root.clamp01((morphImg.height - root.slotS) / Math.max(1, root.morphFitH - root.slotS))
+                    readonly property point thumbAlign: Qt.point(0.5, root.morphIsPage ? 0 : 0.5)
+                    readonly property point fullAlign: Qt.point(0.5, root.morphIsPage ? root.morphPageScroll * pageShown : 0.5)
 
                     x: -2
                     y: -2

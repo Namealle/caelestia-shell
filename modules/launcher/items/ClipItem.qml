@@ -488,6 +488,10 @@ Item {
                 readonly property size thumbCrop: crop(thumb.implicitWidth, thumb.implicitHeight)
                 readonly property size fullCrop: thumbCrop
                 readonly property real thumbArea: 1
+                // Centred, as PreserveAspectCrop is (a page's thumbnail is
+                // already the top of it, square).
+                readonly property point thumbAlign: Qt.point(0.5, 0.5)
+                readonly property point fullAlign: Qt.point(0.5, 0.5)
 
                 x: -2
                 y: -2
