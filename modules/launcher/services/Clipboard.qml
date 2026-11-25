@@ -152,9 +152,15 @@ Singleton {
     readonly property var preloadEntries: {
         const out = [];
         const n = GlobalConfig.launcher.maxShown;
-        for (const e of root.entries) {
+        // Through rawEntries, which is in cliphist order. `entries` is NOT:
+        // Variants appends the instances for new lines at the end (see
+        // entryFor), so walking it put every picture copied since the shell
+        // started behind the old ones, and they were never warmed.
+        const map = root.entryFor;
+        for (const raw of root.rawEntries) {
             if (out.length >= n)
                 break;
+            const e = map[raw];
             if (e?.isImage && e.entryId)
                 out.push(e);
         }
@@ -292,30 +298,90 @@ Singleton {
     // exists, i.e. too late to help the first paint. One sh for the whole
     // preload set instead of a process per entry, and `test -s` makes it a no-op
     // for everything already on disk, which after the first use is all of it.
+    //
+    // The set is read from `cliphist list` HERE, not from rawEntries. This runs
+    // when the launcher opens, and rawEntries is only re-read when `;` is
+    // pressed -- so a picture copied since the last `;` (the newest entry, row
+    // 0 of the list about to open) was not in it, was never preloaded, and its
+    // row failed and waited for its own repair decode: the blank row 0 in
+    // clip-invariants.log (2026-11-23/24). Same filter as ClipEntry.isImage,
+    // same count as preloadEntries.
+    //
+    // Each file is written to a temporary name and moved into place, so no
+    // reader ever sees a half-written PNG -- `test -s` would pass on one and
+    // the thumbnail would load a truncated picture.
+    //
+    // It prints `pending ID` for every file it is about to write, before
+    // writing any, and `done ID` as each lands, newest first: see
+    // preloadPending.
     function preloadDecode(): void {
         if (root.noCache || preloadProc.running)
             return;
-        const raws = root.preloadEntries.map(e => e.raw);
-        if (raws.length === 0)
-            return;
-        preloadProc.lines = raws;
         preloadProc.running = true;
     }
 
-    // False until the preload set is known to be on disk. The launcher's warm
-    // copies wait for it: an Image will not retry a url that was missing when it
-    // first tried, so pointing them at files preloadDecode() has not written yet
-    // would silently leave them empty for the whole session.
+    // Entry ids the running preload has said it is writing and has not finished.
+    // A row (and the launcher's warm copies) must not point an Image at one of
+    // these yet: the file is not there, the Image fails and never retries the
+    // url by itself, and ClipItem's repair decoder then decodes the same entry a
+    // second time. Released one by one, so row 0 shows as soon as its own file
+    // is written, not when the whole set is.
+    property var preloadPending: ({})
+
+    // For ClipInvariants' log.
+    readonly property bool preloading: preloadProc.running
+
+    function preloadWaits(entry: var): bool {
+        return entry?.entryId ? root.preloadPending[entry.entryId] === true : false;
+    }
+
+    // False until the first preload has finished. The launcher's warm copies
+    // wait for it: an Image will not retry a url that was missing when it first
+    // tried, so pointing them at files preloadDecode() has not written yet
+    // would silently leave them empty for the whole session. It never goes
+    // false again, so on later opens they also wait on preloadWaits() for the
+    // entries that preload is still writing.
     property bool preloadReady: false
 
     Process {
         id: preloadProc
 
-        property var lines: []
-
-        onExited: root.preloadReady = true
-
-        command: ["sh", "-c", `for l in "$@"; do id=\${l%%	*}; f=/tmp/caelestia-clip-preview-$id.png; test -s "$f" || printf '%s' "$l" | cliphist decode > "$f"; done`, "preload", ...preloadProc.lines]
+        command: ["sh", "-c", `
+            list=$(cliphist list | grep -m "$1" -iE '^[0-9]+	\\[\\[ binary data .*\\b(png|jpe?g|gif|bmp|webp|tiff?|svg|ico)\\b.* \\]\\]$')
+            [ -n "$list" ] || exit 0
+            t=; trap 'rm -f "$t"; exit 1' TERM INT HUP
+            printf '%s\\n' "$list" | while IFS= read -r l; do
+                id=\${l%%	*}
+                test -s "/tmp/caelestia-clip-preview-$id.png" || echo "pending $id"
+            done
+            printf '%s\\n' "$list" | while IFS= read -r l; do
+                id=\${l%%	*}; f=/tmp/caelestia-clip-preview-$id.png
+                test -s "$f" && continue
+                t=$f.$$
+                printf '%s' "$l" | cliphist decode > "$t" && mv -f "$t" "$f"
+                rm -f "$t"
+                echo "done $id"
+            done
+        `, "preload", String(GlobalConfig.launcher.maxShown)]
+        stdout: SplitParser {
+            onRead: line => {
+                const sp = line.indexOf(" ");
+                const what = line.slice(0, sp);
+                const id = line.slice(sp + 1);
+                const next = Object.assign({}, root.preloadPending);
+                if (what === "pending")
+                    next[id] = true;
+                else if (what === "done")
+                    delete next[id];
+                else
+                    return;
+                root.preloadPending = next;
+            }
+        }
+        onExited: {
+            root.preloadPending = {};
+            root.preloadReady = true;
+        }
     }
 
     // Raw `cliphist list` lines, newest first.

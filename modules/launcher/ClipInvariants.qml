@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Quickshell.Io
 import Caelestia.Config
+import qs.modules.launcher.services
 import qs.utils
 
 // Debug-only invariant check for the clipboard list and reader. Built only
@@ -255,6 +256,31 @@ Item {
         onExited: root.flushLog()
     }
 
+    // A log line that ends with the size of a file (or "missing"), which QML
+    // cannot stat itself. Stamped now; written by its own sh, which appends
+    // `file=<size>` and the line to the same log.
+    property var probeQueue: []
+
+    function probeLine(text: string, path: string): void {
+        root.probeQueue = root.probeQueue.concat([`${root.stamp()} ${text}`, path]);
+        root.flushProbe();
+    }
+
+    function flushProbe(): void {
+        if (prober.running || !root.probeQueue.length)
+            return;
+        const args = root.probeQueue;
+        root.probeQueue = [];
+        prober.command = ["sh", "-c", 'log=$1; shift; mkdir -p "$(dirname "$log")"; while [ $# -ge 2 ]; do s=$(stat -c %s "$2" 2>/dev/null || echo missing); printf "%s file=%s\\n" "$1" "$s" >>"$log"; shift 2; done', "probe", root.logPath, ...args];
+        prober.running = true;
+    }
+
+    Process {
+        id: prober
+
+        onExited: root.flushProbe()
+    }
+
     Connections {
         function onTextChanged(): void {
             root.poke();
@@ -397,7 +423,18 @@ Item {
                     const why = r.thumbMasked ? "masked with the reader closed" : "its decode not ready";
                     const v = `row ${r.index} at rest without its thumbnail for ${now - e.since}ms (${why})`;
                     root.restSeen = root.restSeen ? `${root.restSeen}; ${v}` : v;
-                    root.logLine(`BAD ${v} | text="${root.search.text}" count=${l.count} cur=${l.currentIndex} contentY=${l.contentY.toFixed(1)}`);
+                    const line = `BAD ${v} | text="${root.search.text}" count=${l.count} cur=${l.currentIndex} contentY=${l.contentY.toFixed(1)}`;
+                    if (r.thumbMasked || !r.modelData?.entryId) {
+                        root.logLine(line);
+                    } else {
+                        // Why the decode is not ready, as it stands now: is
+                        // the row waiting on the preload, is a preload running
+                        // at all, what the Image says, how often the repair
+                        // decoder ran, and (stat'd just after) the file itself.
+                        const st = ["Null", "Ready", "Loading", "Error"][r.thumbStatus] ?? r.thumbStatus;
+                        const cause = `waitPreload=${r.waitPreload} preloading=${Clipboard.preloading} status=${st} decoderRuns=${r.decoderRuns}${r.decoderRunning ? " (running)" : ""}`;
+                        root.probeLine(`${line} ${cause}`, `/tmp/caelestia-clip-preview-${r.modelData.entryId}.png`);
+                    }
                 }
             }
             root.restBlank = next;

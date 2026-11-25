@@ -39,17 +39,41 @@ Item {
     // delegate cannot show the PREVIOUS entry's picture while the new one
     // resolves. Same turn matters: nothing renders between the two statements,
     // so on the normal cached path no blank frame is ever drawn.
+    //
+    // The one exception is an entry the launcher-open preload has said it is
+    // still writing (Clipboard.preloadPending: a picture not on disk yet,
+    // usually the newest copy). Pointing at it now fails and starts a second
+    // decode of the same entry, so the row waits and is pointed the moment
+    // its file lands. Every other row is still assigned straight away.
     readonly property string decodeKey: root.isImage ? (root.modelData?.raw ?? "") : ""
-    onDecodeKeyChanged: {
+    readonly property bool waitPreload: root.isImage && Clipboard.preloadWaits(root.modelData)
+
+    function pointThumb(): void {
         decoder.running = false;
         thumb.source = "";
-        if (root.decodeKey) {
+        if (root.decodeKey && !root.waitPreload)
             thumb.source = `file://${root.imgCache}`;
+    }
+
+    onDecodeKeyChanged: {
+        root.decoderRuns = 0;
+        root.pointThumb();
+        if (root.decodeKey) {
             // Hold the full-size copy too, so `→` on this row is instant. The
             // pixmaps live in the launcher's Wrapper, which outlives this
             // delegate; this only registers interest.
             Clipboard.retain(root.modelData);
         }
+    }
+    // Released: its file is on disk, point it now. Only on release -- a row
+    // that became pending after it was pointed (built before the preload had
+    // listed its set) is left to finish what it started: writes are atomic,
+    // so whichever decode lands first is a whole file.
+    onWaitPreloadChanged: {
+        if (root.waitPreload || !root.decodeKey || thumb.status === Image.Ready)
+            return;
+        thumb.source = "";
+        thumb.source = `file://${root.imgCache}`;
     }
 
     implicitHeight: Tokens.sizes.launcher.itemHeight
@@ -311,6 +335,10 @@ Item {
     // shader shows the decode only once it is Ready; before that, an empty
     // tile).
     readonly property bool thumbDrawn: !root.isImage || (thumb.status === Image.Ready && !root.thumbMasked)
+    // Also for ClipInvariants: why a thumbnail is not drawn, when it is not.
+    readonly property int thumbStatus: thumb.status
+    readonly property bool decoderRunning: decoder.running
+    property int decoderRuns: 0
     readonly property real leadY: content.y + thumbWrapper.y
 
     anchors.left: parent?.left
@@ -329,7 +357,13 @@ Item {
     Process {
         id: decoder
 
-        command: ["sh", "-c", "test -s \"$2\" || (printf '%s' \"$1\" | cliphist decode > \"$2\")", "dec", root.modelData?.raw ?? "", root.imgCache]
+        // Written under a temporary name and moved into place, like the
+        // preload: a half-written file would pass `test -s` for good.
+        command: ["sh", "-c", "test -s \"$2\" && exit; t=\"$2.$$\"; trap 'rm -f \"$t\"; exit 1' TERM INT HUP; printf '%s' \"$1\" | cliphist decode > \"$t\" && mv -f \"$t\" \"$2\"; rm -f \"$t\"", "dec", root.modelData?.raw ?? "", root.imgCache]
+        onRunningChanged: {
+            if (running)
+                root.decoderRuns++;
+        }
         onExited: {
             if (!root.imgCache)
                 return;

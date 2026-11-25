@@ -142,7 +142,7 @@ Item {
                 asynchronous: true
                 cache: true
                 fillMode: Image.PreserveAspectCrop
-                source: root.shouldBeActive && Clipboard.preloadReady ? preload.src : ""
+                source: root.shouldBeActive && Clipboard.preloadReady && !Clipboard.preloadWaits(preload.modelData) ? preload.src : ""
                 sourceSize.width: Clipboard.thumbSize
                 sourceSize.height: Clipboard.thumbSize
             }
@@ -166,7 +166,7 @@ Item {
                 // key, so warming with the default Stretch built an entry
                 // nothing would ever ask for.
                 fillMode: Image.PreserveAspectCrop
-                source: Clipboard.pickingSettled && root.shouldBeActive ? preload.src : ""
+                source: Clipboard.pickingSettled && root.shouldBeActive && !Clipboard.preloadWaits(preload.modelData) ? preload.src : ""
                 sourceSize.width: Clipboard.readerDecodeWidth(preload.modelData?.imgDims ?? null)
             }
         }

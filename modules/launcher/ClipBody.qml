@@ -944,8 +944,9 @@ Item {
         id: imgDecoder
 
         // The `test -s` skip is what makes a reopened image instant; dropping it
-        // under noCache re-runs cliphist every open.
-        command: Clipboard.noCache ? ["sh", "-c", "printf '%s' \"$1\" | cliphist decode > \"$2\"", "dec", root.entry?.raw ?? "", root.imgCache] : ["sh", "-c", "test -s \"$2\" || (printf '%s' \"$1\" | cliphist decode > \"$2\")", "dec", root.entry?.raw ?? "", root.imgCache]
+        // under noCache re-runs cliphist every open. Written under a temporary
+        // name and moved into place: the row and the preload read this file.
+        command: Clipboard.noCache ? ["sh", "-c", "t=\"$2.$$\"; trap 'rm -f \"$t\"; exit 1' TERM INT HUP; printf '%s' \"$1\" | cliphist decode > \"$t\" && mv -f \"$t\" \"$2\"; rm -f \"$t\"", "dec", root.entry?.raw ?? "", root.imgCache] : ["sh", "-c", "test -s \"$2\" && exit; t=\"$2.$$\"; trap 'rm -f \"$t\"; exit 1' TERM INT HUP; printf '%s' \"$1\" | cliphist decode > \"$t\" && mv -f \"$t\" \"$2\"; rm -f \"$t\"", "dec", root.entry?.raw ?? "", root.imgCache]
         onExited: {
             if (!root.isImage)
                 return;
