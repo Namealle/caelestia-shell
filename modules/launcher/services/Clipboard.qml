@@ -754,6 +754,24 @@ Singleton {
         if (bashMode && /^(?:\.\.?\/|~?\/)\S/.test(t))
             return "terminal";
 
+        // A value copied with its quotes or backticks ("10.0.5.13", `0xc10d0f`,
+        // "C:\Windows\system32\svchost.exe", "{GUID}", "5,595") is the value: the
+        // inside is classified on its own and wins when it is something specific.
+        // When the inside falls to the generic fallbacks (a word, a sentence, a
+        // paragraph), the rules below run on the quoted whole as before, so quoted
+        // text keeps format_quote. One pair only: the inside may not hold its own
+        // quote mark or open with another quote (so this recurses once at most),
+        // and may not run past a sentence end ("Done. Ship it." stays a quote).
+        const quoted = /^"([^"]+)"$|^'([^']+)'$|^`([^`]+)`$|^“([^“”]+)”$/.exec(t);
+        if (quoted) {
+            const inner = (quoted[1] || quoted[2] || quoted[3] || quoted[4]).trim();
+            if (inner && !/^["'`“”]/.test(inner) && !/[.!?]["')\]]?\s+\S/.test(inner)) {
+                const ii = root.iconFor(inner);
+                if (!/^(?:short_text|text_fields|subject|notes|article|content_paste)$/.test(ii))
+                    return ii;
+            }
+        }
+
         // Giant blob: skip the battery, keep only three cheap probes.
         if (t.length > 20000) {
             if (/https?:\/\//i.test(t))
@@ -874,8 +892,8 @@ Singleton {
             return "fingerprint"; // NTLM / SAM dump line
         if (/^(?:sha(?:1|256|512)|md5)?[:=]?\s*[a-f0-9]{128}$/i.test(t) || /^[a-f0-9]{64}$/i.test(t) || /^[a-f0-9]{40}$/i.test(t) || /^[a-f0-9]{32}$/i.test(t))
             return "fingerprint"; // SHA-512/256/1 / MD5
-        if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(t))
-            return "badge"; // UUID / GUID (an identifier, not a content hash)
+        if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(t.replace(/^\{(.*)\}$/, "$1")))
+            return "badge"; // UUID / GUID (an identifier, not a content hash), bare or in one pair of {} as Windows prints it
 
         // -- network addresses (anchored: an IP inside a command must not hijack it) --
         if (/^(?:bc1[a-z0-9]{23,59}|[13][1-9A-HJ-NP-Za-km-z]{25,39})$/.test(t) || /^0x[a-f0-9]{40}$/i.test(t) || /^[LM][a-km-zA-HJ-NP-Z1-9]{26,33}$/.test(t))
@@ -900,8 +918,8 @@ Singleton {
             return "fingerprint"; // JARM TLS fingerprint (62 hex — before the hex-dump rule)
         if (oneLine && /^(?:[0-9a-f]{2}[\s:]?){24,}$/i.test(t))
             return "memory"; // raw hex dump
-        if (oneLine && /^(?:0x)?[0-9a-fx]{2}(?:[\s:|][0-9a-fx]{2}){2,}\|?$/i.test(t))
-            return "memory"; // short packet byte-string / content bytes (A0 03 02 01 17, XX placeholders)
+        if (oneLine && /^(?:0x)?[0-9a-fx]{2}(?:[\s:|][0-9a-fx]{2}){2,}\|?$/i.test(t) && !/^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(t))
+            return "memory"; // short packet byte-string / content bytes (A0 03 02 01 17, XX placeholders); a valid hh:mm:ss clock time (09:54:31) is left to the time rule
 
         // -- Claude Code / AI-assistant TUI capture. Keyed on literal Claude Code
         //    screen strings, never on the ❯ input glyph alone (which is also a
@@ -1137,6 +1155,20 @@ Singleton {
             return "terminal"; // any other sudo command ("sudo reboot", "sudo -i", "sudo nvim /etc/fstab")
         if (/^(?:powershell|pwsh)\b/i.test(t) || /\b(?:Invoke-(?:Expression|WebRequest|Command)|IEX|Get-\w+|Set-\w+|New-Object)\b/.test(t))
             return "terminal"; // PowerShell
+        // Windows command line. A program (.exe / .bat / .cmd by name, or .exe /
+        // .com / .bat / .cmd as a C:\ path, quoted or not) followed by Windows-shaped
+        // arguments: a /flag or -flag, a drive / UNC / .\ path, a quoted argument, a
+        // file.ext (rundll32's "x.dll,Entry" too) or a redirect / pipe -- so
+        // "setup.exe from the vendor" stays a note and a bare path keeps its
+        // file icon. Or a Windows CLI tool with arguments: names that are not words
+        // take any (netsh trace stop, tasklist /fo ..., schtasks /query); reg, sc,
+        // net and cmd only with a subcommand or /flag ("net worth" is prose). Placed
+        // before the path rules, which would read "C:\...\MpCmdRun.exe -x" as a
+        // folder.
+        const winExe = /^(?:"[A-Za-z]:\\[^"]{1,260}\.(?:exe|com|bat|cmd)"|[A-Za-z]:\\[^"*?<>|]{0,260}?\.(?:exe|com|bat|cmd)|[\w.-]+\.(?:exe|bat|cmd))(?=\s+\S)/i.exec(t);
+        const winTool = /^(?:tasklist|taskkill|netsh|schtasks|bcdedit|certutil|bitsadmin|vssadmin|icacls|takeown|robocopy|nltest|dsquery|cmdkey|runas|klist|setspn|regsvr32|rundll32|cscript|wscript|mshta|powercfg|diskpart|fsutil|dism|gpresult|quser|qwinsta|systeminfo|ipconfig|nbtstat|tracert|findstr|msiexec)(?=\s+\S)/i.exec(t) || /^(?:reg(?=\s+(?:add|query|delete|export|import|save|load|unload|copy|compare|restore)\s+\S)|sc(?=\s+(?:query|queryex|qc|qdescription|qfailure|start|stop|pause|continue|create|config|delete|description|failure|sdshow|sdset|control)(?:\s|$))|net1?(?=\s+(?:user|users|group|localgroup|share|use|session|start|stop|view|accounts|config|file)(?!\s+(?:of|the|a|an|to|for|in|on|and|or|is|was)(?:\s|$))(?:\s|$))|cmd(?=\s+\/[A-Za-z]))/.exec(t);
+        if ((winExe && /(?:^|\s)(?:[\/-]-?[A-Za-z?]|[A-Za-z]:\\|\\\\|\.\\|")|\w\.\w{2,4}(?:,|\s|$)|[<>|]/.test(t.slice(winExe[0].length)) && !proseArgs(t.slice(winExe[0].length))) || (winTool && !proseArgs(t.slice(winTool[0].length))))
+            return "terminal"; // Windows command line
 
         // -- SOC / IDS / DFIR: detection rules, filters, alerts, hunting queries,
         //    forensic artefacts and IOCs. Placed before URLs/JSON/XML/code so these
@@ -1149,6 +1181,8 @@ Singleton {
             return "policy"; // Snort / Suricata detection rule
         if (/\b(?:sid\s*:\s*\d+|flow\s*:\s*(?:established|stateless|to_server|to_client)|pcre\s*:\s*"|fast_pattern\b|classtype\s*:\s*[\w-]+\s*;|reference\s*:\s*\w+,)/i.test(t))
             return "policy"; // Snort / Suricata rule-option fragment (IDS-specific tokens)
+        if (/^(?:ET|ETPRO|GPL) (?:ACTIVEX|ADWARE_PUP|ATTACK_RESPONSE|BOTCC|CHAT|CINS|CNC|COINMINER|COMPROMISED|CURRENT_EVENTS|DELETED|DNS|DOS|DROP|DSHIELD|EXPERIMENTAL|EXPLOIT|EXPLOIT_KIT|FILE_SHARING|FTP|GAMES|HUNTING|ICMP|ICMP_INFO|IMAP|INAPPROPRIATE|INFO|JA3|MALWARE|MISC|MOBILE_MALWARE|NETBIOS|P2P|PHISHING|POLICY|POP3|REMOTE_ACCESS|RETIRED|RPC|SCADA|SCAN|SHELLCODE|SMTP|SNMP|SQL|TELNET|TFTP|TOR|TROJAN|USER_AGENTS|VOIP|WEB_CLIENT|WEB_SERVER|WEB_SPECIFIC_APPS|WORM) \S/.test(t))
+            return "policy"; // IDS signature name (ET INFO ..., ET POLICY ..., GPL ...; case-sensitive, a known ruleset category after the prefix)
         if (/\brule\s+\w+[^{]*\{/i.test(t) && /\bcondition\s*:/.test(t))
             return "policy"; // YARA rule
         if (/\blogsource\s*:/i.test(t) && /\bdetection\s*:/i.test(t) && /\bcondition\s*:/i.test(t))
@@ -1169,8 +1203,46 @@ Singleton {
             return "query_stats"; // KQL (Sentinel / Defender)
         if (/^(?:sequence\b|(?:process|network|file|registry|authentication|library|dns|any)\s+where\b)/i.test(t))
             return "query_stats"; // EQL
+        // Kibana KQL: an _index filter, or `field : value` clauses (quoted, wildcard,
+        // bare or an (a or b) group; > >= < <= for ranges) joined by and / or [not],
+        // also as a fragment typed after the bar's own text (opening with and / or /
+        // not). Joined clauses need something KQL-shaped (a dotted / @ / _ /
+        // camelCase field, a wildcard, a quote, a spaced " : ", a range), so "Time:
+        // 5 and place: home" is a note; a lone clause needs a wildcard or a range on
+        // such a field, or a spaced " : " after a dotted one, so "key: value", "Note:
+        // *important*" and a lone "EventID: 12" keep their icons. Before the Event ID
+        // rule below: a query that names an EventID is still a query.
+        const kql = /^(?:(?:and|or|not)\s+)?\(*(?:not\s+)?(?:`[\w.@-]+`|[@\w][\w.@-]*)\s*(?::|[<>]=?)\s*(?:"[^"]*"|\([^()]*\)|[^\s()"]+)\)*(?:\s+(?:and|or)\s+(?:not\s+)?\(*(?:not\s+)?(?:`[\w.@-]+`|[@\w][\w.@-]*)\s*(?::|[<>]=?)\s*(?:"[^"]*"|\([^()]*\)|[^\s()"]+)\)*)*$/i;
+        if (/^_index\s*:\s*\S/.test(t) || (kql.test(t) && (/^(?:and|or|not)\s|\s(?:and|or)\s/i.test(t) ? /[a-z][A-Z]|[\w@]\.[A-Za-z_]|(?:^|[\s(`])[@_]|\w_\w|[*"<>]|\s:\s/.test(t) : (/[*<>]/.test(t) && /^\(*`?(?:@|[\w-]*(?:[a-z][A-Z]|\.\w|_))/.test(t)) || /^[\w@]+\.[\w.@]+\s+:\s/.test(t))))
+            return "query_stats"; // Kibana KQL
+        // ES|QL: FROM <index> | ..., a piped fragment opening on an ES|QL command
+        // (any case; a shell / PowerShell pipe -- "| sort -u", "| where {$_ ...}",
+        // "| sort | uniq" -- carries a flag, $_, a brace that is not a DISSECT /
+        // GROK %{...} or another pipe straight after and stays out), or a WHERE
+        // KQL( / EVAL x = / STATS [x =] f( start.
+        if (/^FROM\s+[\w.*:,-]+\s*\|/.test(t) || (/^\|\s*(?:inline\s+stats|stats|eval|where|sort|keep|limit|drop|dissect|grok|rename|mv_expand|enrich)\s+(?![-{$|])/i.test(t) && !/(?:^|\s)-[A-Za-z]|\$_|(?:^|[^%])\{/.test(t)) || /^(?:WHERE\s+KQL\s*\(|EVAL\s+[\w.@`]+\s*=\s*\S|(?:INLINE\s+)?STATS\s+(?:[\w.@`]+\s*=\s*)?[A-Za-z_]+\()/i.test(t))
+            return "query_stats"; // ES|QL
+        if (/^(?:_(?:path|service)\s*==\s*"[^"]*"|[a-z][\w.]*\s*==\s*"[^"]*"\s*\|\s*(?:count|sort|cut|head|tail|uniq|yield|put|where|summarize|fuse|drop|rename|top)\b|(?:count|sum|avg|min|max|dcount|union|collect)\(\w*\)\s+by\s+[\w.]+)/.test(t))
+            return "query_stats"; // Zeek / Zui (Zed) query: a _path / _service filter, a field=="x" filter piped on, or an aggregation "count() by _path"
         if (/^(?:HK(?:LM|CU|CR|U|CC)|HKEY_(?:LOCAL_MACHINE|CURRENT_USER|CLASSES_ROOT|USERS|CURRENT_CONFIG))[\\\/]/i.test(t))
             return "app_registration"; // Windows registry path
+        // A registry path copied without its hive (Windows\CurrentVersion\Run,
+        // System\CurrentControlSet\Services\x\, \ControlSet001\Services\...): backslash
+        // segments only (no drive, no UNC, no /), each a key name of up to four words
+        // after the first capitalised ("Windows NT", "Image File Execution Options",
+        // so "use the Windows\CurrentVersion key" is prose), and one well-known key
+        // among them.
+        if (/\\/.test(t) && /^\\?[\w.{}$#&()~-]+(?: [A-Z0-9][\w.{}$#&()~-]*){0,3}(?:\\[\w.{}$#&()~-]+(?: [A-Z0-9][\w.{}$#&()~-]*){0,3})*\\?$/.test(t) && /(?:^|\\)(?:CurrentControlSet|ControlSet\d{3}|CurrentVersion|Wow6432Node)(?:\\|$)/i.test(t))
+            return "app_registration";
+        // Windows account: DOMAIN\user (an upper-case NetBIOS domain, one backslash,
+        // never a hive or a registry / system root such as SOFTWARE\ or SYSTEM32\,
+        // never user.ext), NT AUTHORITY\..., NT SERVICE\..., or the bare built-in
+        // service accounts. Paths have a drive, UNC shares open on \\, and registry
+        // paths were taken just above.
+        if (/^(?:NT AUTHORITY\\(?:LOCAL SERVICE|NETWORK SERVICE|ANONYMOUS LOGON|[\w$.-]+)|(?!(?:HK(?:LM|CU|CR|U|CC)|SOFTWARE|SYSTEM|SAM|SECURITY|HARDWARE|COMPONENTS|DRIVERS|SYSTEM32|SYSWOW64|WINDOWS|USERS|BCD\d*)\\)(?:NT SERVICE|[A-Z][A-Z0-9-]{1,14})\\[A-Za-z_][\w.$-]{0,63}|LOCAL SERVICE|NETWORK SERVICE)$/.test(t) && !extIcon(t))
+            return "person";
+        if (/^S-1-\d{1,2}(?:-\d{1,10}){1,14}$/.test(t))
+            return "badge"; // Windows SID (S-1-5-18, S-1-5-21-...)
         if (/\bhxxps?:\/\//i.test(t) || /[\w)]\[\.\][\w(]/.test(t) || /\[(?:at|dot)\]/i.test(t))
             return "gpp_maybe"; // defanged IOC (hxxp://, 1.2.3[.]4, user[at]host)
         if (/^T\d{4}(?:\.\d{3})?\b/.test(t) || /^TA00\d{2}\b/.test(t) || /\bT\d{4}\.\d{3}\b/.test(t))
@@ -1197,6 +1269,8 @@ Singleton {
             return extIcon(t) || "folder"; // file URI — use the named file's type when known
         if (/^s?ftp:\/\//i.test(t))
             return "folder_shared"; // (s)ftp URL
+        if (/^\\\\[\w.$-]+(?:@\d+)?\\[^\\]+(?:\\[^\\]*)*$/.test(t))
+            return "folder_shared"; // UNC share (\\10.10.10.2\share, \\host\ADMIN$\x): a host, then at least a share
         if (/^https?:\/\/(?:www\.)?(?:google|bing|duckduckgo|search\.brave|kagi|yandex)\.[a-z.]+\/(?:search|html\/?)?\?(?:\S*&)?q=\S+$/i.test(t))
             return "search"; // search-engine results URL
         if (/^https?:\/\/\S+$/i.test(t))
@@ -1255,6 +1329,14 @@ Singleton {
             return "dns";
         if (oneLine && /^(?:www\.)?(?:[a-z0-9-]+\.)+(?:com|org|net|edu|gov|io|dev|co|us|uk|ca|de|so|app|xyz|info|me|tv)(?::\d{2,5})?\/\S*$/i.test(t))
             return "link"; // scheme-less URL host.tld/path (TLD-restricted so relative paths stay paths)
+        // A dotted lowercase field name (process.entity_id, winlog.computer_name,
+        // event.code): two or more segments of letters, _ and @, each 2+ long, with
+        // a _ / @ in it or a log / ECS namespace first, so a first.last user name
+        // (jane.doe) is not a field. Files and hosts were taken above; the last
+        // segment is checked again so a Windows script (.bat .vbs .hta ...) or a TLD
+        // the host rule left out is never read as a field.
+        if (oneLine && /^[a-z_@]{2,}(?:\.[a-z_@]{2,})+$/.test(t) && (/[_@]/.test(t) || /^(?:agent|alert|client|cloud|container|data_stream|destination|dll|dns|ecs|email|error|event|file|group|host|http|id|log|network|observer|orchestrator|organization|package|process|registry|related|rule|server|service|source|threat|tls|url|user|user_agent|vulnerability|winlog|powershell|sysmon|zeek|suricata|kibana|labels|fields)\./.test(t)) && !extIcon(t) && !/\.(?:com|org|net|edu|gov|mil|io|dev|app|ai|co|me|tv|us|uk|ca|de|eu|local|localdomain|localhost|lan|internal|htb|thm|onion|arpa|bat|cmd|vbs|vbe|hta|scr|cpl|msc|reg|inf|ps|psm|psd|wsf|jse|ocx|drv|cfg|tmp|bin)$/.test(t))
+            return "label";
 
         // -- data / code / markup --
         // SQL. An uppercase SELECT ... FROM is a query whatever sits between them
@@ -1430,6 +1512,8 @@ Singleton {
             return "location_on"; // US street address (name words skip To/For/Of/The/And/In/On/At/A/An, so a "3 Ways To Drive" title is not one)
         if (/^\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}(?::\d{2})?(?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2})?)?$/.test(t) || /^\d{1,2}\/\d{1,2}\/\d{2,4}$/.test(t) || /^\d{1,2}-\d{1,2}-\d{4}$/.test(t) || /^\d{1,2}\.\d{1,2}\.(?:19|20)\d{2}$/.test(t))
             return "event"; // date / timestamp (ISO, M/D/Y, M-D-YYYY, and dotted D.M.YYYY / M.D.YYYY — year last, so it never collides with a year-first calver version)
+        if (/^(?:(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]{0,6},?\s+)?(?:(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+(?:0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?,?|(?:0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?\s+(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?,?)\s+\d{4}(?:,?\s+(?:at\s+)?(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?(?:\s*[AaPp]\.?[Mm]\.?)?)?$/.test(t))
+            return "event"; // written-out date (Jan 24, 2025, 11:04 / January 5, 2024 / 5 January 2024), an optional weekday before it and a clock time after
         if (/^\d{1,2}:\d{2}(?::\d{2})?\s*(?:[AaPp]\.?[Mm]\.?)?$/.test(t))
             return "schedule"; // time
         if (/^[A-Z]{2}\d{2}[A-Z0-9]{10,30}$/.test(t.replace(/\s/g, "")))
